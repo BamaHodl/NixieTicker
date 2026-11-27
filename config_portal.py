@@ -12,6 +12,9 @@ from flask import Flask, request, render_template_string, Response, redirect
 from functools import wraps
 from werkzeug.serving import WSGIRequestHandler
 import logging
+import urllib.request
+import shutil
+import zipfile
 
 import RPi.GPIO as GPIO
 
@@ -19,6 +22,8 @@ import RPi.GPIO as GPIO
 RESET_BUTTON_OUT = 17   # driven pin
 RESET_BUTTON_IN  = 10   # sensed pin
 LONG_PRESS_SEC = 3.0
+
+LINK_FILE="/etc/nixie-release-link"
 
 
 BASE_PATH="/home/nixie"
@@ -453,12 +458,35 @@ def save():
 
     return response
 
+def unzip_release(zip_path):
+    with zipfile.ZipFile(zip_path, "r") as zf:
+        zf.extractall(SCRIPT_DIR)
 
 @app.route("/upgrade", methods=["POST"])
 @requires_auth
 def upgrade():
-    # TODO: implement
-    return redirect("/")
+    with open(LINK_FILE) as f:
+        url = f.read().strip()
+
+    filename = url.split('/')[-1] or "config"
+    dest = os.path.join(SCRIPT_DIR, filename)
+
+    with urllib.request.urlopen(url) as resp, open(dest, 'wb') as f:
+        shutil.copyfileobj(resp, f)
+    unzip_release(dest)
+    success = "Upgrading from github now"
+    response = render_template_string(
+        HTML, config=config, wifi_config=wifi_config, networks=[],
+        config_path=str(CONFIG_PATH), error=None, success=success,
+        mode=get_mode(), ip=get_ip(), timezones=TIMEZONES,
+        upper_functions=upper_functions, lower_functions=lower_functions
+        )
+    def do_upgrade():
+        run(f"{SCRIPT_DIR}/stop_ticker.sh")
+        time.sleep(5)
+        run("systemctl restart nixie-setup.service")
+    threading.Thread(target=do_upgrade, daemon=True).start()
+    return response
 
 
 @app.route("/reboot", methods=["POST"])
