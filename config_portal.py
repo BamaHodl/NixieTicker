@@ -449,7 +449,7 @@ def save():
                 save_config()
                 start_hotspot()
             else:
-                run(f"{SCRIPT_DIR}/restart_ticker.sh")
+                run(f"{SCRIPT_DIR}/restart_ticker.sh --ip {ip}")
 
         threading.Thread(target=do_connect, daemon=True).start()
 

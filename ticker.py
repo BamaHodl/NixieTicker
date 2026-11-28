@@ -20,6 +20,13 @@ from pathlib import Path
 import pprint
 
 
+import argparse
+parser = argparse.ArgumentParser()
+parser.add_argument("--ip", help="display the ip of this machine on nixie tubes at startup",
+                    type=str)
+args = parser.parse_args()
+
+
 class FormatPrinter(pprint.PrettyPrinter):
     def __init__(self, formats):
         super(FormatPrinter, self).__init__()
@@ -1421,18 +1428,67 @@ def check_sleep(refresh):
 
 
 def auto_on():
+    log(f"auto_on triggered, telling ticker to wake up...")
     with lock:
         if current_data['on'] and current_data['function'] == 'sleep':
             global function_changed
             function_changed = 1
+            if LIVE:
+                GPIO.output(nixiePower_pin, GPIO.HIGH);
 
 def auto_off():
     log(f"auto_off triggered, telling ticker to sleep...")
     with lock:
         current_data['autooff_triggered'] = True
 
+def display_initial_ip(ip):
+    octets = ip.split(".")
+    if len(octets) != 4:
+        return False
+    for octet in octets:
+        if not octet.isdigit():
+            return False
+        if len(octet) > 1 and octet[0] == "0":
+            return False  # reject leading zeros like "01"
+        if int(octet) > 255:
+            return False
+
+    def print_part(outputs, part_loc, asint):
+        while asint > 0 and part_loc > 0:
+            outputs[part_loc-1]['value'] = asint%10
+            asint = int(asint/10)
+            part_loc -= 1
+
+
+    if upper_tubes['digits'] >=6:
+        outputs = upper_tubes['configs'].copy()
+        for output in outputs:
+            output['value'] = 0xF if output['isNumber'] else 0x0
+        print_part(outputs, 3, int(octets[0]))
+        print_part(outputs, int(upper_tubes['digits']), int(octets[1]))
+        sendbus(outputs, upper_tubes, refresh=True)
+    if lower_tubes['digits'] >=6:
+        outputs = lower_tubes['configs'].copy()
+        for output in outputs:
+            output['value'] = 0xF if output['isNumber'] else 0x0
+        print_part(outputs, 3, int(octets[2]))
+        print_part(outputs, int(lower_tubes['digits']), int(octets[3]))
+        sendbus(outputs, lower_tubes, refresh=True)
+    if LIVE:
+        GPIO.output(nixiePower_pin, GPIO.HIGH);
+    time.sleep(10)
+
+    initialNixieSetup()
+
+    return True
+    
+
 
 load_config()
+
+if args.ip is not None:
+    initialNixieSetup()
+    display_initial_ip(args.ip)
 
 stock_ticker = config.get("stock_ticker")
 finnhub_thread = Finnhub(symbol=stock_ticker)
@@ -1477,6 +1533,7 @@ next_filecheck_time = datetime.datetime.now() + filecheck_interval
 schedule.every(cathode_protect_minutes).minutes.do(cathode_protection)
 #TODO put back to nightly
 schedule.every().day.at("02:00").do(nightly_protection)
+
 
 
 def debug_output():
