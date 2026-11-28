@@ -1454,6 +1454,9 @@ def display_initial_ip(ip):
             return False
 
     def print_part(outputs, part_loc, asint):
+        if asint == 0:
+            outputs[part_loc-1]['value'] = 0
+            return
         while asint > 0 and part_loc > 0:
             outputs[part_loc-1]['value'] = asint%10
             asint = int(asint/10)
