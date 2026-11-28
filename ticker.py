@@ -244,7 +244,8 @@ current_data = {
     "tone": "precision0",
     "volume": "volume0",
     "on": False,
-    "function": 'function1'
+    "function": 'function1',
+    "autooff_triggered": False
 }
 displaying_data = current_data.copy()
 
@@ -306,10 +307,10 @@ def sendbus(outputs, tubes, refresh):
             tubes['previousValues'][i]['time'] = now_float
             changed=True
 
-            if outputs[i]['value'] != 0xF:
-                configs = tubes['configs']
-                configs[i]['usedToday'] = True
-                configs[i]['usedSinceProtect'] = True
+        if outputs[i]['value'] != 0xF:
+            configs = tubes['configs']
+            configs[i]['usedToday'] = True
+            configs[i]['usedSinceProtect'] = True
 
 
 
@@ -365,8 +366,6 @@ def print_blank(tubes, refresh=False):
     outputs = tubes['configs'].copy()
     for tube in outputs:
         tube['value'] = 0xF if tube['isNumber'] else 0x0
-    if tubes['volume_index'] is not None:
-        outputs[tubes['volume_index']] = volume_bits()
     printed = sendbus(outputs, tubes, refresh)
     return printed
 
@@ -1118,7 +1117,9 @@ class Finnhub(threading.Thread):
             with lock:
                 current_data["stock_price"] = float(last_known_price)
         except Exception as e:
-            log("Unable to get last stock price", e)
+            log("Unable to get last stock price, likely temporary internet issue")
+        except:
+            log("Other error while trying to get stock price")
 
         while not exiting:
             try:
@@ -1424,12 +1425,11 @@ def auto_on():
         if current_data['on'] and current_data['function'] == 'sleep':
             global function_changed
             function_changed = 1
+
 def auto_off():
+    log(f"auto_off triggered, telling ticker to sleep...")
     with lock:
-        current_data['function'] = 'sleep'
-        displaying_data['function'] = 'sleep'
-    log(f"auto_off triggered, going to sleep...")
-    initialNixieSetup()
+        current_data['autooff_triggered'] = True
 
 
 load_config()
@@ -1457,9 +1457,11 @@ on_time = config.get("on_time")
 off_time = config.get("off_time")
 
 if on_time:
+    log(f"Will auto on at {on_time}")
     schedule.every().day.at(on_time).do(auto_on)
 if off_time:
-    schedule.every().day.at(on_time).do(auto_off)
+    log(f"Will auto off at {off_time}")
+    schedule.every().day.at(off_time).do(auto_off)
     
 protect_interval = datetime.timedelta(seconds=60)
 next_protect_time = datetime.datetime.now() + protect_interval
@@ -1528,7 +1530,13 @@ function_configs = {
     {
         'upper' : print_time,
         'lower' : print_current_date
+    },
+    'sleep' :
+    {
+        'upper' : print_blank,
+        'lower' : print_blank
     }
+
 }
 
 function_lookups = {
@@ -1540,7 +1548,8 @@ function_lookups = {
         'time': print_time,
         'date': print_current_date,
         'stock_price': print_stock_price,
-        'blank': print_blank
+        'blank': print_blank,
+        'sleep': print_blank,
     },
     'upper' : {
         'btc' : print_upper_btc,
@@ -1550,7 +1559,8 @@ function_lookups = {
         'time' : print_time,
         'date' : print_current_date,
         'stock_price' : print_stock_price,
-        'blank': print_blank
+        'blank': print_blank,
+        'sleep': print_blank,
     }
 }
 
@@ -1574,6 +1584,13 @@ try:
             if onoff_changed:
                 printed = check_new_onoff()
             time.sleep(0.001)
+        elif local_data['autooff_triggered']:
+            with lock:
+                current_data['function'] = 'sleep'
+                displaying_data['function'] = 'sleep'
+                current_data['autooff_triggered'] = False
+            log("Going to sleep because autooff triggered")
+            initialNixieSetup()
         elif(displaying_data['function']!='sleep' and datetime.datetime.now() >= last_function_time + sleep_timeout):
             with lock:
                 current_data['function'] = 'sleep'
