@@ -22,5 +22,6 @@ pin_maps = {
     }
 }
 
+function_buttons = False
 nixiePower_pin = 21
 

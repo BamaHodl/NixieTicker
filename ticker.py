@@ -71,7 +71,7 @@ all_tubes = {
     'lower' : lower_tubes
 }
 
-from pin_maps import pin_maps, nixiePower_pin
+from pin_maps import pin_maps, nixiePower_pin, function_buttons
 
 exiting=False
 def exit_signaled(signum, frame):
@@ -106,7 +106,7 @@ TYPICAL_CBREWARD_VSIZE=369
 devices=[upper_tubes['left_device'], upper_tubes['right_device'], lower_tubes['left_device'], lower_tubes['right_device']]
 
 switch_pinmaps = ['volume', 'tone', 'onoff']
-if not lower_tubes['function_buttons']:
+if not function_buttons:
     switch_pinmaps.append('function')
 
 
@@ -745,7 +745,7 @@ def function_button_callback(channel):
                 return
 
 def function_callback(channel):
-    if lower_tubes['function_buttons']:
+    if function_buttons:
         function_button_callback(channel)
     else:
         log("function_callback selector")
@@ -808,7 +808,7 @@ def check_function_switch():
 
 def check_new_function():
 
-    if not lower_tubes['function_buttons']:
+    if not function_buttons:
         return check_function_switch()
 
     global function_changed
@@ -1363,7 +1363,7 @@ def refreshAll():
             GPIO.output(nixiePower_pin, GPIO.HIGH);
         global last_function_time
         last_function_time = datetime.datetime.now()
-        if lower_tubes['function_buttons']:
+        if function_buttons:
             displaying_data['function'] = 'function1'
             with lock:
                 current_data['function'] = 'function1'

@@ -28,6 +28,5 @@ lower_tubes = {
     ],
     'dot_index' : 7,
     'volume_index' : None,
-    'function_buttons' : False
 }
 
