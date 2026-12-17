@@ -146,8 +146,7 @@ def save_config():
     os.chmod(WIFI_CONFIG_PATH, 0o644)
 
 def run(cmd, check=False):
-    subprocess.run(cmd, shell=True, capture_output=True, text=True)
-    return subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=30)
+    return subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=60)
 
 def has_wifi_credentials():
     load_wifi_config()
@@ -186,7 +185,7 @@ def try_connect_wifi():
         cmd += f' password "{password}"'
     result = run(cmd)
     return result.returncode == 0
-
+ 
 def scan_networks():
     result = run("nmcli -t -f SSID,SIGNAL,SECURITY device wifi list")
     networks = []
@@ -439,8 +438,9 @@ def save():
 
     if wifi_changed:
         def do_connect():
-            time.sleep(5)
+            time.sleep(1)
             stop_hotspot()
+            time.sleep(5)
             ok = try_connect_wifi()
             if not ok:
             # If we were in hotspot mode, drop it after a short delay
@@ -604,7 +604,7 @@ def main():
     #run(f"hostnamectl set-hostname {HOSTNAME}")
 
     # Start network monitor in background
-    threading.Thread(target=network_monitor, daemon=True).start()
+    #threading.Thread(target=network_monitor, daemon=True).start()
 
     # Initial state
     if not has_wifi_credentials():# or not is_connected():
@@ -621,6 +621,7 @@ def main():
     threading.Thread(target=button_watcher, daemon=True).start()
 
     app.run(host="0.0.0.0", port=PORT, debug=False)
+    GPIO.cleanup()
 
 if __name__ == "__main__":
     main()

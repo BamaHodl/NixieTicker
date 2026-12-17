@@ -26,6 +26,10 @@ parser.add_argument("--ip", help="display the ip of this machine on nixie tubes 
                     type=str)
 args = parser.parse_args()
 
+def log(logstr):
+    timestr = datetime.datetime.now().strftime("%Y%m%d %H:%M:%S")
+    print(timestr, logstr)
+    sys.stdout.flush()
 
 class FormatPrinter(pprint.PrettyPrinter):
     def __init__(self, formats):
@@ -56,7 +60,6 @@ def load_config():
 
 
 
-FINNHUB_KEY = "dc0i3mhr01qs4ks4etmgdc0i3mhr01qs4ks4etn0"  # free key from finnhub.io
 script_dir = Path(__file__).resolve().parent
 sys.path.insert(0, script_dir)
 
@@ -112,11 +115,6 @@ if not lower_tubes['function_buttons']:
 def time_float():
     return float(time.time_ns())/1000000000.0
 
-def log(logstr):
-    timestr = datetime.datetime.now().strftime("%Y%m%d %H:%M:%S")
-    print(timestr, logstr)
-    sys.stdout.flush()
-
 
 HAS_UPPER=upper_tubes is not None and upper_tubes['digits'] > 0
 
@@ -162,7 +160,6 @@ def cathode_loop(duration, usedIndicator):
     log("running cathode_loop")
     for toSubtract in range(0, 10):
         number = 9-toSubtract
-        log(f"Setting to {number}")
         set_used(upper_tubes, number, usedIndicator)
         set_used(lower_tubes, number, usedIndicator)
         time.sleep(duration)
@@ -476,12 +473,16 @@ def print_lower_btc(tubes, refresh=False):
 def print_stock_price(tubes, refresh=False):
     local_data = get_current_data()
     price = local_data["stock_price"]
+    if 0==price:
+        return print_blank(tubes, refresh)
     return print_number(tubes, float(price), 2, refresh)
 
 
 def print_lower_ethbtc(tubes, refresh=False):
     local_data = get_current_data()
     price = float(local_data['eth']) / float(local_data['btc']) if local_data['btc'] > 0 else 0.0
+    if 0==price:
+        return print_blank(tubes, refresh)
 
     if tubes['dots'] is None:
         return print_number(tubes, float(price), 5, refresh) # can do all 5 if using IN17's
@@ -1093,14 +1094,17 @@ class Bitstamp(threading.Thread):
         self.ws.close()
 
 class Finnhub(threading.Thread):
-    def __init__(self, symbol):
+    def __init__(self, symbol, finnhub_key):
         threading.Thread.__init__(self)
         self.symbol = symbol
         self.ws = None
+        self.finnhub_key = finnhub_key
 
 
     def run(self):
-        self.ws = websocket.WebSocketApp(f"wss://ws.finnhub.io?token={FINNHUB_KEY}")
+        if not self.finnhub_key:
+            return
+        self.ws = websocket.WebSocketApp(f"wss://ws.finnhub.io?token={self.finnhub_key}")
         self.ws.on_open = lambda ws: self.on_open(ws)
         self.ws.on_message = lambda ws, msg: self.on_message(ws, msg)
         self.ws.on_ping = lambda ws, msg: self.on_ping(ws, msg)
@@ -1113,7 +1117,7 @@ class Finnhub(threading.Thread):
 
             params = {
                 "symbol": self.symbol.upper(),
-                "token": FINNHUB_KEY
+                "token": self.finnhub_key
             }
 
             response = requests.get(url, params=params, timeout=10)
@@ -1163,7 +1167,7 @@ class Finnhub(threading.Thread):
                 if trade["s"] == self.symbol:
                     price=trade["p"]
             with lock:
-                current_data["stock_price"] = int(float(price))
+                current_data["stock_price"] = float(price)
 
     def on_open(self, ws):
         ws.send(json.dumps({"type": "subscribe", "symbol": self.symbol}))
@@ -1494,7 +1498,7 @@ if args.ip is not None:
     display_initial_ip(args.ip)
 
 stock_ticker = config.get("stock_ticker")
-finnhub_thread = Finnhub(symbol=stock_ticker)
+finnhub_thread = Finnhub(symbol=stock_ticker, finnhub_key=config.get("finnhub_key", ""))
 if stock_ticker:
     finnhub_thread.start()
 bitstamp_thread = Bitstamp()
@@ -1627,6 +1631,8 @@ function_lookups = {
 for function_name, functions in function_configs.items():
     for tubeset in ['upper', 'lower']:
         config_name = f"{function_name}_{tubeset}"
+        if function_name == 'sleep':
+            continue
         desired_function = config.get(config_name)
         if desired_function and desired_function in function_lookups[tubeset]:
             function_configs[function_name][tubeset] = function_lookups[tubeset][desired_function]
@@ -1650,12 +1656,6 @@ try:
                 displaying_data['function'] = 'sleep'
                 current_data['autooff_triggered'] = False
             log("Going to sleep because autooff triggered")
-            initialNixieSetup()
-        elif(displaying_data['function']!='sleep' and datetime.datetime.now() >= last_function_time + sleep_timeout):
-            with lock:
-                current_data['function'] = 'sleep'
-                displaying_data['function'] = 'sleep'
-            log(f"No function activity since {last_function_time}, going to sleep...")
             initialNixieSetup()
         elif function_changed:
             printed = check_new_function()

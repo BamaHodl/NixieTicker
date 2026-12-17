@@ -1,8 +1,8 @@
-left_device = 0x22
-right_device = 0x21
+left_device = 0x27
+right_device = 0x26
 lower_tubes = {
-    'left_device' : 0x22,
-    'right_device' : 0x21,
+    'left_device' : left_device,
+    'right_device' : right_device,
     'digits': 8,
     'dots' : None,
     'upper_dots' : None,
