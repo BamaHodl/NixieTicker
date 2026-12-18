@@ -19,6 +19,7 @@ import schedule
 from collections import defaultdict
 from pathlib import Path
 import pprint
+import subprocess
 
 
 import argparse
@@ -1521,6 +1522,32 @@ if config.get("update_frequency_milliseconds"):
     update_interval = datetime.timedelta(milliseconds=int(config['update_frequency_milliseconds']))
 on_time = config.get("on_time")
 off_time = config.get("off_time")
+
+
+
+def wait_time_sync():
+    timeout = 60
+    start = time.monotonic()
+    while time.monotonic() - start < timeout:
+        result = subprocess.run(
+            ["timedatectl", "show", "-p", "NTPSynchronized", "--value"],
+            capture_output=True,
+            text=True)
+
+        if result.stdout.strip() == "yes":
+            log("Time is synced, can start schedules...")
+            break
+
+        log("Time is not synced, waiting...")
+        time.sleep(1)
+
+
+
+# wait until time is synced before starting timers
+# otherwise they can fire immediately during sync
+
+wait_time_sync()
+
 
 if on_time:
     log(f"Will auto on at {on_time}")
