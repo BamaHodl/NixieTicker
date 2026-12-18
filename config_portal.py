@@ -45,7 +45,9 @@ DEFAULTS = {
     "function4_upper" : "time",
     "function4_lower" : "date",
     "stock_ticker"    : "MSTR",
-    "update_frequency_milliseconds" : "400"
+    "finnhub_key"     : "",
+    "update_frequency_milliseconds" : "400",
+    "display_commas" : "1",
 }
 
 upper_functions = [
@@ -146,7 +148,7 @@ def save_config():
     os.chmod(WIFI_CONFIG_PATH, 0o644)
 
 def run(cmd, check=False):
-    return subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=60)
+    return subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=30)
 
 def has_wifi_credentials():
     load_wifi_config()
@@ -185,7 +187,7 @@ def try_connect_wifi():
         cmd += f' password "{password}"'
     result = run(cmd)
     return result.returncode == 0
- 
+
 def scan_networks():
     result = run("nmcli -t -f SSID,SIGNAL,SECURITY device wifi list")
     networks = []
@@ -310,7 +312,9 @@ button.danger:hover {
         <input type="range" name="cfg_{{ k }}" value="{{ v }}" min="100" max="5000" step="100"
            oninput="this.nextElementSibling.value = this.value">
            <output>{{ v }}</output> ms
-
+      {% elif k == 'display_commas' %}
+        <input type="checkbox" name="cfg_{{ k }}" value="yes"
+          {% if v|lower in ['yes', 'true', '1', 'on'] %}checked{% endif %}>
       {% else %}
         <input type="text" name="cfg_{{ k }}" value="{{ v }}">
       {% endif %}
@@ -396,12 +400,15 @@ def save():
         wifi_config["wifi_ssid"] = ssid
         wifi_config["wifi_password"] = password
 
+    config["display_commas"] = "yes" if "cfg_display_commas" in request.form else "no"
     for key in list(request.form.keys()):
         if key.startswith("cfg_"):
             config[key[4:]] = request.form.get(key, "").strip()
 
-    timezone = request.form.get("timezone", "").strip()
-    current_tz = open("/etc/timezone").read().strip()
+    result = run("timedatectl show --property=Timezone --value")
+    current_tz = result.stdout.strip()
+
+    timezone = request.form.get("cfg_timezone", "").strip()
     if(timezone and timezone != current_tz):
         print(f"Changing tz from {current_tz} to {timezone}")
         run(f'timedatectl set-timezone "{timezone}"')
