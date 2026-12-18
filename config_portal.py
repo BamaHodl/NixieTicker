@@ -4,6 +4,7 @@ Nixie config portal — always available on LAN, hotspot only as fallback.
 """
 
 import os
+import sys
 import subprocess
 import threading
 import time
@@ -24,6 +25,13 @@ RESET_BUTTON_IN  = 10   # sensed pin
 LONG_PRESS_SEC = 3.0
 
 LINK_FILE="/etc/nixie-release-link"
+
+script_dir = Path(__file__).resolve().parent
+sys.path.insert(0, script_dir)
+
+from lower_tubes import lower_tubes
+
+has_lower=(lower_tubes['configs'] != [])
 
 
 BASE_PATH="/home/nixie"
@@ -148,7 +156,7 @@ def save_config():
     os.chmod(WIFI_CONFIG_PATH, 0o644)
 
 def run(cmd, check=False):
-    return subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=30)
+    return subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=60)
 
 def has_wifi_credentials():
     load_wifi_config()
@@ -284,7 +292,7 @@ button.danger:hover {
 
   <h2>Other Settings</h2>
     {% for k, v in config.items() %}
-      {% if k not in ['wifi_ssid', 'wifi_password'] %}
+      {% if k not in ['wifi_ssid', 'wifi_password'] and (not (k.endswith('_lower') and not has_lower)) %}
       <label>{{ k }}</label>
       {% if k == 'timezone' %}
         <select name="cfg_{{ k }}">
@@ -371,7 +379,7 @@ def index():
         HTML, config=config, wifi_config=wifi_config, networks=networks,
         config_path=str(CONFIG_PATH), error=None, success=None,
         mode=mode, ip=get_ip(), timezones=TIMEZONES,
-        upper_functions=upper_functions, lower_functions=lower_functions
+        upper_functions=upper_functions, lower_functions=lower_functions, has_lower=has_lower
     )
 
 @app.route("/save", methods=["POST"])
@@ -439,7 +447,7 @@ def save():
         HTML, config=config, wifi_config=wifi_config, networks=networks,
         config_path=str(CONFIG_PATH), error=None, success=success,
         mode=mode, ip=ip, timezones=TIMEZONES,
-        upper_functions=upper_functions, lower_functions=lower_functions
+        upper_functions=upper_functions, lower_functions=lower_functions, has_lower=has_lower
         )
 
 
@@ -487,7 +495,7 @@ def upgrade():
         HTML, config=config, wifi_config=wifi_config, networks=[],
         config_path=str(CONFIG_PATH), error=None, success=success,
         mode=get_mode(), ip=get_ip(), timezones=TIMEZONES,
-        upper_functions=upper_functions, lower_functions=lower_functions
+        upper_functions=upper_functions, lower_functions=lower_functions, has_lower=has_lower
         )
     def do_upgrade():
         run(f"{SCRIPT_DIR}/stop_ticker.sh")
@@ -505,7 +513,7 @@ def reboot():
         HTML, config=config, wifi_config=wifi_config, networks=[],
         config_path=str(CONFIG_PATH), error=None, success=success,
         mode=get_mode(), ip=get_ip(), timezones=TIMEZONES,
-        upper_functions=upper_functions, lower_functions=lower_functions
+        upper_functions=upper_functions, lower_functions=lower_functions, has_lower=has_lower
         )
     time.sleep(0.1) # allow time for response to be sent
     run(f"{SCRIPT_DIR}/stop_ticker.sh")
@@ -520,7 +528,7 @@ def shutdown():
         HTML, config=config, wifi_config=wifi_config, networks=[],
         config_path=str(CONFIG_PATH), error=None, success=success,
         mode=get_mode(), ip=get_ip(), timezones=TIMEZONES,
-        upper_functions=upper_functions, lower_functions=lower_functions
+        upper_functions=upper_functions, lower_functions=lower_functions, has_lower=has_lower
         )
     time.sleep(0.1) # allow time for response to be sent
     run(f"{SCRIPT_DIR}/stop_ticker.sh")
@@ -536,7 +544,7 @@ def factory_reset():
         HTML, config=config, wifi_config=wifi_config, networks=[],
         config_path=str(CONFIG_PATH), error=None, success=success,
         mode=get_mode(), ip=get_ip(), timezones=TIMEZONES,
-        upper_functions=upper_functions, lower_functions=lower_functions
+        upper_functions=upper_functions, lower_functions=lower_functions, has_lower=has_lower
         )
     wifi_config={}
     save_config()

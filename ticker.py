@@ -1,5 +1,6 @@
 #!/usr/bin/python3
 LIVE=True
+DEBUG=False
 if LIVE:
     import RPi.GPIO as GPIO
 import threading
@@ -400,7 +401,7 @@ def print_number(tubes, toprint, desired_decimals, refresh=False):
         min_print = desired_decimals+1
         int_num = int(round(abs_num * multiplier))
 
-    if abs_num>0 and desired_decimals == 0 and commas_configs is not None:
+    if abs_num>0 and desired_decimals == 0 and commas_configs is not None and display_commas:
         for comma_config in commas_configs:
             if math.floor(math.log10(abs_num)) >= comma_config['location']:
                 dot_bitmap |= 1 << comma_config['shift']
@@ -831,7 +832,7 @@ num_onoff_checks=0
 def check_new_onoff():
     pin = list(pin_maps['onoff'].keys())[0]
     time.sleep(0.01)
-    if LIVE:
+    if LIVE and not DEBUG:
         state=GPIO.input(pin)
         is_on = (state==GPIO.LOW)
     else:
@@ -1492,6 +1493,8 @@ def display_initial_ip(ip):
 
 
 load_config()
+
+display_commas = str(config.get('display_commas', '1')).lower() in ("yes", "true", "1", "on")
 
 if args.ip is not None:
     initialNixieSetup()
