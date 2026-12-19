@@ -4,6 +4,7 @@ Nixie config portal — always available on LAN, hotspot only as fallback.
 """
 
 import os
+import socket
 import sys
 import subprocess
 import threading
@@ -61,6 +62,7 @@ DEFAULTS = {
 upper_functions = [
     "btc",
     "mempool_info",
+    "blockheight",
     "halving_pct",
     "halving_date",
     "time",
@@ -79,10 +81,8 @@ lower_functions = [
     "blank",
 ]
 
-#AP_SSID = "NixieSetup"
-#AP_PASSWORD = None          # or a string ≥ 8 chars
 PORT = 80
-HOSTNAME = "nixietest"          # will be reachable as nixie.local
+HOSTNAME = socket.gethostname()
 BASIC_USER = None           # set to a username to enable basic auth
 BASIC_PASS = None           # set to a password to enable basic auth
 
@@ -170,19 +170,9 @@ def start_hotspot():
     print("Starting hotspot fallback...")
     run(f"{SCRIPT_DIR}/stop_ticker.sh")
     run(f"{SCRIPT_DIR}/start_captive.sh >> {LOG_DIR}/hotspot.log 2>&1")
-    #run("nmcli connection down Hotspot 2>/dev/null || true")
-    #run("nmcli connection delete Hotspot 2>/dev/null || true")
-    #cmd = f'nmcli device wifi hotspot ifname wlan0 ssid "{AP_SSID}"'
-    #if AP_PASSWORD:
-        #cmd += f' password "{AP_PASSWORD}"'
-    #run(cmd)
-    #run("nmcli connection modify Hotspot remove wifi-sec remove 802-1x")
-    #run("nmcli connection up Hotspot")
 
 def stop_hotspot():
     run(f"{SCRIPT_DIR}/stop_captive.sh >> {LOG_DIR}/hotspot.log 2>&1")
-    #run("nmcli connection down Hotspot 2>/dev/null || true")
-    #run("nmcli connection delete Hotspot 2>/dev/null || true")
 
 def try_connect_wifi():
     load_wifi_config()
@@ -615,9 +605,6 @@ def button_watcher():
 
 
 def main():
-    # Set hostname for mDNS
-    #run(f"hostnamectl set-hostname {HOSTNAME}")
-
     # Start network monitor in background
     #threading.Thread(target=network_monitor, daemon=True).start()
 

@@ -458,6 +458,8 @@ def print_upper_btc(tubes, refresh=False):
 
 
 def print_lower_btc(tubes, refresh=False):
+    local_data = get_current_data()
+    price = float(local_data['btc'])
     if HAS_UPPER: #ignore precision if we have an upper
         return print_number(tubes, price, 0, refresh)
     selected_tone = get_selected_tone()
@@ -525,9 +527,10 @@ def print_date(tubes, now, refresh=False):
                 if dot_config['location'] == 2 or dot_config['location'] == 4:
                     dot_bitmap |= 1 << dot_config['shift']
         else:
-            for dot_config in tubes['dots']:
-                if dot_config['location'] == 2 or dot_config['location'] == 4:
-                    dot_bitmap |= 1 << dot_config['shift']
+            if tubes['dots'] is not None:
+                for dot_config in tubes['dots']:
+                    if dot_config['location'] == 2 or dot_config['location'] == 4:
+                        dot_bitmap |= 1 << dot_config['shift']
 
     if tubes['volume_index'] is not None:
         outputs[tubes['volume_index']]['value'] = volume_bits()
@@ -590,12 +593,14 @@ def print_time(tubes, ignore_precision=False, refresh=False):
             outputs[startIndex+4]['value'] = int(now.second/10)
             outputs[startIndex+5]['value'] = int(now.second%10)
             outputs[startIndex+6]['value'] = 0xf
-            for dot_config in tubes['upper_dots']:
-                if dot_config['location'] == 2 or dot_config['location'] == 4:
-                    dot_bitmap |= 1 << dot_config['shift']
-            for dot_config in tubes['dots']:
-                if dot_config['location'] == 2 or dot_config['location'] == 4:
-                    dot_bitmap |= 1 << dot_config['shift']
+            if tubes['upper_dots'] is not None:
+                for dot_config in tubes['upper_dots']:
+                    if dot_config['location'] == 2 or dot_config['location'] == 4:
+                        dot_bitmap |= 1 << dot_config['shift']
+            if tubes['dots'] is not None:
+                for dot_config in tubes['dots']:
+                    if dot_config['location'] == 2 or dot_config['location'] == 4:
+                        dot_bitmap |= 1 << dot_config['shift']
         else:
             outputs[startIndex+0]['value'] = 0xf
             outputs[startIndex+1]['value'] = 0xf
@@ -603,12 +608,14 @@ def print_time(tubes, ignore_precision=False, refresh=False):
             outputs[startIndex+3]['value'] = int(now.hour%10)
             outputs[startIndex+4]['value'] = int(now.minute/10)
             outputs[startIndex+5]['value'] = int(now.minute%10)
-            for dot_config in tubes['upper_dots']:
-                if dot_config['location'] == 2:
-                    dot_bitmap |= 1 << dot_config['shift']
-            for dot_config in tubes['dots']:
-                if dot_config['location'] == 2:
-                    dot_bitmap |= 1 << dot_config['shift']
+            if tubes['upper_dots'] is not None:
+                for dot_config in tubes['upper_dots']:
+                    if dot_config['location'] == 2:
+                        dot_bitmap |= 1 << dot_config['shift']
+            if tubes['dots'] is not None:
+                for dot_config in tubes['dots']:
+                    if dot_config['location'] == 2:
+                        dot_bitmap |= 1 << dot_config['shift']
 
     if tubes['dot_index'] is not None:
        outputs[tubes['dot_index']]['value'] = dot_bitmap
@@ -619,7 +626,10 @@ def print_time(tubes, ignore_precision=False, refresh=False):
 
 def print_blockheight(tubes, refresh=False):
     local_data = get_current_data()
-    return print_number(tubes, local_data['blockheight'], 0, refresh)
+    blockheight = local_data['blockheight']
+    if blockheight!=0 and math.floor(math.log10(blockheight)) >= tubes['digits']:
+        return print_number(tubes, blockheight/1000.0, 2, refresh)
+    return print_number(tubes, blockheight, 0, refresh)
 
 def print_percent(tubes, refresh=False):
     return print_number(tubes, percent, 4, refresh)
@@ -637,9 +647,6 @@ def print_mempool(tubes, refresh=False):
     if upper_dots is not None:
         max_left = tubes['digits'] - upper_dots[-1]['location']
         max_right = upper_dots[0]['location']
-    elif dots is not None:
-        max_left = dots[-1]['location']
-        max_right = tubes['digits'] - dots[0]['location']
     else:
         max_left = tubes['digits']/2 - 1
         max_right = tubes['digits'] - max_left
@@ -651,7 +658,7 @@ def print_mempool(tubes, refresh=False):
         if tubes['dot_index'] is not None:
             if upper_dots is not None:
                 dot_bitmap |= upper_dots[0]['shift']
-            dot_bitmap |= dots[0]['shift']
+                dot_bitmap |= dots[0]['shift']
             outputs[tubes['dot_index']]['value'] = dot_bitmap
     elif "precision0" == selected_tone and (pending < 10**max_left and satvb < 10**(tubes['digits'] - max_left)):
         left_width = max_left
@@ -660,7 +667,7 @@ def print_mempool(tubes, refresh=False):
         if tubes['dot_index'] is not None:
             if upper_dots is not None:
                 dot_bitmap |= upper_dots[-1]['shift']
-            dot_bitmap |= dots[-1]['shift']
+                dot_bitmap |= dots[-1]['shift']
             outputs[tubes['dot_index']]['value'] = dot_bitmap
     else:
         left_width = 0
@@ -1647,6 +1654,7 @@ function_lookups = {
     },
     'upper' : {
         'btc' : print_upper_btc,
+        'blockheight' : print_blockheight,
         'mempool_info' : print_mempool,
         'halving_pct' : print_halving_percent,
         'halving_date' : print_halving_date,
