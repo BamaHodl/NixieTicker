@@ -701,6 +701,7 @@ def print_mempool(tubes, refresh=False):
 def initialNixieSetup():
     if LIVE:
         GPIO.output(nixiePower_pin, GPIO.LOW);
+        initialized=False
         for i in range(0,20):
             try:
                 if upper_tubes['configs'] is not None and len(upper_tubes['configs'])>0:
@@ -713,9 +714,13 @@ def initialNixieSetup():
                     bus.write_byte_data(lower_tubes['left_device'],0x01,0x00)
                     bus.write_byte_data(lower_tubes['right_device'],0x00,0x00)
                     bus.write_byte_data(lower_tubes['right_device'],0x01,0x00)
+                initialized=True
                 break
             except:
                 log("Error during initial nixie setup, will retry...")
+                time.sleep(5)
+    if not initialized:
+        raise Exception("Unable to initialize i2c devices...")
     for tubeSet in [upper_tubes, lower_tubes]:
         outputs = tubeSet['configs'].copy()
         for tube in outputs:
