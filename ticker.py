@@ -1482,11 +1482,14 @@ def display_initial_ip(ip):
 
 
     if upper_tubes['digits'] >=6:
+        start_octect_index=0
+        if lower_tubes['digits'] < 6:
+            start_octet_index=2
         outputs = upper_tubes['configs'].copy()
         for output in outputs:
             output['value'] = 0xF if output['isNumber'] else 0x0
-        print_part(outputs, 3, int(octets[0]))
-        print_part(outputs, int(upper_tubes['digits']), int(octets[1]))
+        print_part(outputs, 3, int(octets[start_octet_index]))
+        print_part(outputs, int(upper_tubes['digits']), int(octets[start_octet_index+1]))
         sendbus(outputs, upper_tubes, refresh=True)
     if lower_tubes['digits'] >=6:
         outputs = lower_tubes['configs'].copy()
