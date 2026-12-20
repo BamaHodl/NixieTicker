@@ -1391,6 +1391,7 @@ def refreshAll():
         if function_buttons:
             displaying_data['function'] = 'function1'
             with lock:
+                global current_data
                 current_data['function'] = 'function1'
 
     update_tubes(refresh=True)
