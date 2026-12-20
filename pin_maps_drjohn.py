@@ -22,6 +22,14 @@ pin_maps = {
     }
 }
 
+other_pins = {
+    'volume_output' : None,
+    'reset_switch' : {
+        'out' : 17,
+        'in' : 10,
+    },
+}
+
 function_buttons = False
 nixiePower_pin = 21
 

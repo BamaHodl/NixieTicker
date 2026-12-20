@@ -21,8 +21,6 @@ import zipfile
 import RPi.GPIO as GPIO
 
 
-RESET_BUTTON_OUT = 17   # driven pin
-RESET_BUTTON_IN  = 10   # sensed pin
 LONG_PRESS_SEC = 3.0
 
 LINK_FILE="/etc/nixie-release-link"
@@ -31,6 +29,7 @@ script_dir = Path(__file__).resolve().parent
 sys.path.insert(0, script_dir)
 
 from lower_tubes import lower_tubes
+from pin_maps import other_pins
 
 has_lower=(lower_tubes['configs'] != [])
 
@@ -580,14 +579,23 @@ def network_monitor():
             #start_hotspot()
 
 def button_watcher():
+    reset_pins = other_pins.get('reset_switch', None)
+    if reset_pins is None:
+        return
     GPIO.setmode(GPIO.BCM)
-    GPIO.setup(RESET_BUTTON_OUT, GPIO.OUT)
-    GPIO.setup(RESET_BUTTON_IN, GPIO.IN, pull_up_down=GPIO.PUD_DOWN)
-    GPIO.output(RESET_BUTTON_OUT, GPIO.HIGH)   # idle high; button pulls IN high when pressed
+    out_pin = reset_pins.get('out', None)
+    if out_pin is not None:
+        GPIO.setup(out_pin, GPIO.OUT)
+        GPIO.output(in_pin, GPIO.HIGH) 
+    in_pin = reset_pins.get('in', None)
+    if in_pin is None: # nothing to do if there's no input pin...
+        return
+
+    GPIO.setup(in_pin, GPIO.IN, pull_up_down=GPIO.PUD_DOWN)
 
     press_start = None
     while True:
-        if GPIO.input(RESET_BUTTON_IN) == GPIO.HIGH:   # button closed
+        if GPIO.input(in_pin) == GPIO.HIGH:   # button closed
             if press_start is None:
                 press_start = time.time()
             elif time.time() - press_start >= LONG_PRESS_SEC:
