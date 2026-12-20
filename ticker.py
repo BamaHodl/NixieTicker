@@ -73,7 +73,7 @@ all_tubes = {
     'lower' : lower_tubes
 }
 
-from pin_maps import pin_maps, nixiePower_pin, function_buttons
+from pin_maps import pin_maps, nixiePower_pin, function_buttons, other_pins
 
 exiting=False
 def exit_signaled(signum, frame):
@@ -138,6 +138,53 @@ for tubeSet in [lower_tubes, upper_tubes]:
             digit_length.append(0.0)
         tubeSet['digit_usage'].append(digit_length)
 
+
+def setup_volume_pins():
+    if not LIVE:
+        return
+    if 'volume_output' in other_pins and other_pins['volume_output'] is not None:
+        selected_volume = 'volume0'
+        if selected_volume in other_pins['volume_output']:
+            selected_pins = other_pins['volume_output'][selected_volume]
+            for pin in selected_pins['off']:
+                GPIO.setup(pin, GPIO.OUT)
+                GPIO.output(pin, GPIO.LOW)
+            for pin in selected_pins['on']:
+                GPIO.setup(pin, GPIO.OUT)
+                GPIO.output(pin, GPIO.LOW)
+ 
+
+def reset_volume_pins():
+    if not LIVE:
+        return
+    if 'volume_output' in other_pins and other_pins['volume_output'] is not None:
+        selected_volume = 'volume0'
+        if selected_volume in other_pins['volume_output']:
+            selected_pins = other_pins['volume_output'][selected_volume]
+            for pin in selected_pins['off']:
+                GPIO.output(pin, GPIO.LOW)
+            for pin in selected_pins['on']:
+                GPIO.output(pin, GPIO.LOW)
+ 
+def output_volume_pins():
+    if not LIVE:
+        return
+    if 'volume_output' in other_pins and other_pins['volume_output'] is not None:
+        selected_volume = get_selected_volume()
+        if selected_volume in other_pins['volume_output']:
+            selected_pins = other_pins['volume_output'][selected_volume]
+            for pin in selected_pins['off']:
+                GPIO.output(pin, GPIO.LOW)
+            for pin in selected_pins['on']:
+                GPIO.output(pin, GPIO.HIGH)
+        else:
+            log(f"ERROR: bad volume selected: {selected_volume}")
+
+
+def output_on_pins():
+    if LIVE:
+        GPIO.output(nixiePower_pin, GPIO.HIGH)
+    output_volume_pins()
 
 def set_used(tubes, number, usedIndicator):
     configs = tubes['configs']
@@ -712,6 +759,7 @@ def print_mempool(tubes, refresh=False):
 def initialNixieSetup():
     if LIVE:
         GPIO.output(nixiePower_pin, GPIO.LOW);
+        reset_volume_pins()
         initialized=False
         for i in range(0,20):
             try:
@@ -844,7 +892,7 @@ def check_new_function():
     if(displaying_data['function'] != local_data['function']):
         if(displaying_data['function'] == 'sleep'):
             log("Waking from sleep to function: " + local_data['function'])
-            GPIO.output(nixiePower_pin, GPIO.HIGH)
+            output_on_pins()
         displaying_data['function'] = local_data['function']
         global last_function_time
         last_function_time = datetime.datetime.now()
@@ -976,6 +1024,8 @@ def setupPins():
 
     GPIO.setup(nixiePower_pin, GPIO.OUT)
     GPIO.output(nixiePower_pin, GPIO.LOW);
+
+    setup_volume_pins()
 
     # Initialize the switch state and previous state
     for switch_name in switch_pinmaps:
@@ -1384,27 +1434,27 @@ def refreshAll():
         return
     elif is_on and not was_on:
         log("Switched on, resetting sleep")
-        if LIVE:
-            GPIO.output(nixiePower_pin, GPIO.HIGH);
+        output_on_pins()
         global last_function_time
         last_function_time = datetime.datetime.now()
         if function_buttons:
             displaying_data['function'] = 'function1'
             with lock:
-                global current_data
                 current_data['function'] = 'function1'
 
     update_tubes(refresh=True)
 
 
 def update_tubes(refresh):
+    if refresh:
+        output_volume_pins()
     function = displaying_data['function'] 
     upper_function = function_configs[function]['upper']
     lower_function = function_configs[function]['lower']
     printed=False
-    if upper_function is not None:
+    if upper_function is not None and upper_tubes['configs'] != []:
         printed |= upper_function(upper_tubes, refresh)
-    if lower_function is not None:
+    if lower_function is not None and lower_tubes['configs'] != []:
         printed |= lower_function(lower_tubes, refresh)
     return printed
 
@@ -1463,8 +1513,7 @@ def auto_on():
         if current_data['on'] and current_data['function'] == 'sleep':
             global function_changed
             function_changed = 1
-            if LIVE:
-                GPIO.output(nixiePower_pin, GPIO.HIGH);
+            output_on_pins()
 
 def auto_off():
     log(f"auto_off triggered, telling ticker to sleep...")
@@ -1510,8 +1559,7 @@ def display_initial_ip(ip):
         print_part(outputs, 3, int(octets[2]))
         print_part(outputs, int(lower_tubes['digits']), int(octets[3]))
         sendbus(outputs, lower_tubes, refresh=True)
-    if LIVE:
-        GPIO.output(nixiePower_pin, GPIO.HIGH);
+    output_on_pins()
     time.sleep(10)
 
     initialNixieSetup()
