@@ -176,10 +176,12 @@ def nightly_protection():
     was_on = displaying_data['on']
     if not was_on:
         initialNixieSetup()
-        GPIO.output(nixiePower_pin, GPIO.HIGH);
+        if LIVE:
+            GPIO.output(nixiePower_pin, GPIO.HIGH);
     cathode_loop(300, 'usedToday')
     if not was_on:
-        GPIO.output(nixiePower_pin, GPIO.LOW);
+        if LIVE:
+            GPIO.output(nixiePower_pin, GPIO.LOW);
         initialNixieSetup()
     return
 
