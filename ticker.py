@@ -172,8 +172,17 @@ def cathode_loop(duration, usedIndicator):
 def nightly_protection():
     log("running nightly_protection")
 
+    global displaying_data
+    was_on = displaying_data['on']
+    if not was_on:
+        initialNixieSetup()
+        GPIO.output(nixiePower_pin, GPIO.HIGH);
     cathode_loop(300, 'usedToday')
+    if not was_on:
+        GPIO.output(nixiePower_pin, GPIO.LOW);
+        initialNixieSetup()
     return
+
     update_digit_usage()
     protection_plan={}
 
@@ -1583,7 +1592,6 @@ filecheck_interval = datetime.timedelta(seconds=1)
 next_filecheck_time = datetime.datetime.now() + filecheck_interval
 
 schedule.every(cathode_protect_minutes).minutes.do(cathode_protection)
-#TODO put back to nightly
 schedule.every().day.at("02:00").do(nightly_protection)
 
 
