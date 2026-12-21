@@ -535,6 +535,7 @@ def factory_reset():
         mode=get_mode(), ip=get_ip(), timezones=TIMEZONES,
         upper_functions=upper_functions, lower_functions=lower_functions, has_lower=has_lower
         )
+    load_config()
     wifi_config={}
     save_config()
     time.sleep(0.1) # allow time for response to be sent
@@ -586,7 +587,7 @@ def button_watcher():
     out_pin = reset_pins.get('out', None)
     if out_pin is not None:
         GPIO.setup(out_pin, GPIO.OUT)
-        GPIO.output(in_pin, GPIO.HIGH) 
+        GPIO.output(out_pin, GPIO.HIGH) 
     in_pin = reset_pins.get('in', None)
     if in_pin is None: # nothing to do if there's no input pin...
         return
@@ -598,16 +599,26 @@ def button_watcher():
         if GPIO.input(in_pin) == GPIO.HIGH:   # button closed
             if press_start is None:
                 press_start = time.time()
+                print("Started pressing...")
             elif time.time() - press_start >= LONG_PRESS_SEC:
                 print("Long press — factory reset")
+                load_config()
                 load_wifi_config()
                 wifi_config.pop("wifi_ssid", None)
                 wifi_config.pop("wifi_password", None)
                 save_config()
-                run("systemctl restart nixie-setup.service")
+                if out_pin is not None:
+                    GPIO.output(out_pin, GPIO.LOW) 
+                GPIO.cleanup()
+
+                run(f"{SCRIPT_DIR}/stop_ticker.sh")
                 time.sleep(2)
+                run(f"{SCRIPT_DIR}/reboot.sh")
                 press_start = None
+                return
         else:
+            if press_start is not None:
+                print("Stopped pressing...")
             press_start = None
         time.sleep(0.05)
 
