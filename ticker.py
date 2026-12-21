@@ -220,7 +220,7 @@ def nightly_protection():
     log("running nightly_protection")
 
     global displaying_data
-    was_on = displaying_data['on']
+    was_on = displaying_data['on'] and 'sleep' != displaying_data['function']
     if not was_on:
         initialNixieSetup()
         if LIVE:
@@ -230,6 +230,8 @@ def nightly_protection():
         if LIVE:
             GPIO.output(nixiePower_pin, GPIO.LOW);
         initialNixieSetup()
+    else:
+        refreshAll()
     return
 
     update_digit_usage()
