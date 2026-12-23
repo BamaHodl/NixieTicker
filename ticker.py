@@ -1515,6 +1515,8 @@ def auto_on():
         if current_data['on'] and current_data['function'] == 'sleep':
             global function_changed
             function_changed = 1
+            if function_buttons:
+                current_data['function'] = 'function1'
             output_on_pins()
 
 def auto_off():
