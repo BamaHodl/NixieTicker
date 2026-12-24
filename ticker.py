@@ -919,6 +919,10 @@ def check_new_onoff():
             needs_refresh = True
             current_data['on'] = is_on
             get_initial_switch('function')
+            # if it was sleeping before and turns on we need to change from sleep
+            if function_buttons and is_on:
+                current_data['function'] = 'function1'
+                function_changed=1
             onoff_changed=0
     if onoff_changed and not needs_refresh:
         global num_onoff_checks
@@ -1755,17 +1759,20 @@ try:
     while not exiting:
         printed=False
         local_data = get_current_data()
-        if not displaying_data['on']:
-            if onoff_changed:
-                printed = check_new_onoff()
-            time.sleep(0.001)
-        elif local_data['autooff_triggered']:
+
+        # need to do this outside of if/elif because otherwise can trigger while off and autooff_triggered set and waiting for turn on manually...
+        if local_data['autooff_triggered']:
             with lock:
                 current_data['function'] = 'sleep'
                 displaying_data['function'] = 'sleep'
                 current_data['autooff_triggered'] = False
             log("Going to sleep because autooff triggered")
             initialNixieSetup()
+
+        if not displaying_data['on']:
+            if onoff_changed:
+                printed = check_new_onoff()
+            time.sleep(0.001)
         elif function_changed:
             printed = check_new_function()
         elif volume_changed:
