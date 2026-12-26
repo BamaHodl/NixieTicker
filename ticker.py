@@ -49,8 +49,8 @@ CONFIG_PATH = Path(BASE_PATH + "config.txt")
 # ---------------------------------------------------------------------------
 SATS_PER_BTC = 100_000_000
 DEBOUNCE_TIME_MS = 1
-CATHODE_PROTECT_MINUTES = 1
-CATHODE_PROTECT_DURATION = 0.1
+CATHODE_PROTECT_MINUTES = 3
+CATHODE_PROTECT_DURATION = 1
 
 HAS_UPPER = upper_tubes is not None and upper_tubes.get("digits", 0) > 0
 
@@ -630,9 +630,18 @@ def setup_pins():
 # ---------------------------------------------------------------------------
 # Cathode protection (simplified & fixed)
 # ---------------------------------------------------------------------------
+def _protection_interrupted():
+    """Return True if the user changed on/off or function while protection is running."""
+    return state.onoff_changed or state.function_changed
+
 def cathode_loop(duration, used_key):
+    """Cycle used tubes through digits 9..0. Returns True if interrupted."""
     log("cathode_loop")
+    interrupted = False
     for n in range(9, -1, -1):
+        if _protection_interrupted():
+            interrupted = True
+            break
         for tubes in (upper_tubes, lower_tubes):
             if not tubes or not tubes.get("configs"):
                 continue
@@ -645,17 +654,33 @@ def cathode_loop(duration, used_key):
             if tubes.get("volume_index") is not None:
                 outs[tubes["volume_index"]]["value"] = volume_bits()
             sendbus(outs, tubes, refresh=False)
-        time.sleep(duration)
+        # Sleep in short chunks so on/off or function can interrupt
+        slept = 0.0
+        while slept < duration:
+            if _protection_interrupted():
+                interrupted = True
+                break
+            chunk = min(0.1, duration - slept)
+            time.sleep(chunk)
+            slept += chunk
+        if interrupted:
+            break
+    if interrupted:
+        log("cathode_loop interrupted by user")
+        return True
+    # Only clear the used flags on a normal completion
     for tubes in (upper_tubes, lower_tubes):
         if tubes and tubes.get("configs"):
             for c in tubes["configs"]:
                 c[used_key] = False
+    return False
 
 def cathode_protection():
     log("cathode_protection")
     if state.is_on and state.function != "sleep":
-        cathode_loop(CATHODE_PROTECT_DURATION, "usedSinceProtect")
-        refresh_all()
+        interrupted = cathode_loop(CATHODE_PROTECT_DURATION, "usedSinceProtect")
+        if not interrupted:
+            refresh_all()
 
 def nightly_protection():
     log("nightly_protection")
@@ -664,7 +689,10 @@ def nightly_protection():
         initial_nixie_setup()
         if LIVE:
             GPIO.output(nixiePower_pin, GPIO.HIGH)
-    cathode_loop(300, "usedToday")
+    interrupted = cathode_loop(300, "usedToday")
+    if interrupted:
+        log("nightly_protection interrupted — returning to main loop")
+        return
     if not was_on:
         if LIVE:
             GPIO.output(nixiePower_pin, GPIO.LOW)
@@ -720,7 +748,12 @@ def nightly_protection_balanced(percent=1.0, min_seconds=60.0):
 
     # Exercise digits simultaneously, but only as long as each tube needs it.
     # Sleep 1s at a time and blank a tube once its remaining time hits zero.
+    # Exit early if the user changes on/off or function.
+    interrupted = False
     for digit in range(10):
+        if _protection_interrupted():
+            interrupted = True
+            break
         # remaining[i] = seconds still needed for plans[i] on this digit
         remaining = [needed[digit] for _, _, needed in plans]
         if max(remaining) <= 0:
@@ -728,6 +761,9 @@ def nightly_protection_balanced(percent=1.0, min_seconds=60.0):
 
         log(f"Exercising digit {digit} (max {max(remaining):.0f}s across tubes)")
         while max(remaining) > 0:
+            if _protection_interrupted():
+                interrupted = True
+                break
             for bank in (upper_tubes, lower_tubes):
                 if not bank or not bank.get("configs"):
                     continue
@@ -751,6 +787,13 @@ def nightly_protection_balanced(percent=1.0, min_seconds=60.0):
             for p_idx in range(len(remaining)):
                 if remaining[p_idx] > 0:
                     remaining[p_idx] -= 1.0
+        if interrupted:
+            break
+
+    if interrupted:
+        log("nightly_protection_balanced interrupted — returning to main loop")
+        # Leave digit_usage intact so the next run still sees today's usage
+        return
 
     reset_digit_usage()
 
