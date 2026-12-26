@@ -1,5 +1,5 @@
-left_device = 0x23
-right_device = 0x24
+left_device = None
+right_device = None
 lower_tubes = {
     'left_device' : left_device,
     'right_device' : right_device,
