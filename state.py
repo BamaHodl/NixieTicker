@@ -90,7 +90,8 @@ class AppState:
         with self._lock:
             if self._data["function"] != func:
                 self._data["function"] = func
-                self.function_changed = True
+                if func != "sleep":
+                    self.function_changed = True
 
     def set_volume(self, vol: str):
         with self._lock:

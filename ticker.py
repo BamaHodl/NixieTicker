@@ -158,6 +158,13 @@ def volume_bits():
     vol = state.volume
     return {"volume0": 0, "volume1": 0x2, "volume2": 0x1, "volume3": 0x3}.get(vol, 0)
 
+def reset_volume_pins():
+    if not LIVE or not other_pins.get("volume_output"):
+        return
+    sel = other_pins["volume_output"].get("volume0")
+    for pin in sel.get("off", []) + sel.get("on", []):
+        GPIO.output(pin, GPIO.LOW)
+
 def setup_volume_pins():
     if not LIVE or not other_pins.get("volume_output"):
         return
@@ -212,6 +219,8 @@ def initial_nixie_setup():
         for o in outs:
             o["value"] = 0xF if o.get("isNumber") else 0x0
         sendbus(outs, tubes, refresh=True)
+
+    reset_volume_pins()
 
 # ---------------------------------------------------------------------------
 # Printing helpers
@@ -842,7 +851,7 @@ def check_new_onoff():
 # ---------------------------------------------------------------------------
 def auto_on():
     log("auto_on")
-    if state.is_on and state.function == "sleep":
+    if (DEBUG or state.is_on) and state.function == "sleep":
         state.function_changed = True
         if function_buttons:
             state.set_function("function1")
