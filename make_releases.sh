@@ -9,6 +9,9 @@ die() {
 mkdir regjohn-release
 mkdir dualin12in18-release
 mkdir radio-release
+rm regjohn-release/*
+rm dualin12in18-release/*
+rm radio-release/*
 cp ./* regjohn-release/
 cp ./* dualin12in18-release/
 cp ./* radio-release/
