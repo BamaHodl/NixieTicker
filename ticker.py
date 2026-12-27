@@ -24,6 +24,7 @@ import schedule
 if LIVE:
     import RPi.GPIO as GPIO
     import smbus2
+    from gpiozero import RotaryEncoder, Button
 
 # Local modules
 script_dir = Path(__file__).resolve().parent
@@ -341,8 +342,8 @@ def print_time(tubes, refresh=False):
         outs[3]["value"] = now.minute // 10
         outs[4]["value"] = now.minute % 10
         outs[5]["value"] = 0xF
-        outs[6]["value"] = (now.year % 100) // 10
-        outs[7]["value"] = now.year % 10
+        outs[6]["value"] = now.second // 10
+        outs[7]["value"] = now.second % 10
     else:
         start = tubes["digits"] - 6
         for j in range(start):
@@ -369,6 +370,67 @@ def print_time(tubes, refresh=False):
             outs[start + 3]["value"] = now.hour % 10
             outs[start + 4]["value"] = now.minute // 10
             outs[start + 5]["value"] = now.minute % 10
+            for key in ("upper_dots", "dots"):
+                dots = tubes.get(key)
+                if dots:
+                    for dc in dots:
+                        if dc["location"] == 2:
+                            dot_bitmap |= 1 << dc["shift"]
+
+    if tubes.get("dot_index") is not None:
+        outs[tubes["dot_index"]]["value"] = dot_bitmap
+    if tubes.get("volume_index") is not None:
+        outs[tubes["volume_index"]]["value"] = volume_bits()
+    return sendbus(outs, tubes, refresh)
+
+def print_timer(tubes, refresh=False):
+    """Display the timer as MM:SS, matching print_time's non-precision0 layout."""
+    if not tubes or not tubes.get("configs"):
+        return False
+    outs = [dict(c) for c in tubes["configs"]]
+    minutes = _timer["minutes"]
+    seconds = _timer["seconds"]
+    mode = _timer["mode"]
+    # suppress blink while the user is actively turning the encoder
+    recently_rotated = (time.time() - _timer.get("last_adjust", 0)) < 1.0
+    blink_on = _timer["blink_on"] or recently_rotated
+
+    for o in outs:
+        o["value"] = 0xF if o.get("isNumber") else 0x0
+
+    flash_min = mode == "edit_min" and not blink_on
+    flash_sec = mode == "edit_sec" and not blink_on
+    flash_all = mode == "flash" and not blink_on
+
+    dot_bitmap = 0
+
+    if tubes.get("dots") is None and tubes["digits"] == 8:
+        # 8-digit no-dots: MM blank SS (same idea as print_time)
+        if not flash_all:
+            if not flash_min:
+                outs[0]["value"] = minutes // 10
+                outs[1]["value"] = minutes % 10
+            if not flash_sec:
+                outs[3]["value"] = seconds // 10
+                outs[4]["value"] = seconds % 10
+    else:
+        # Match print_time non-precision0: 6-digit group, content right-aligned
+        start = tubes["digits"] - 6 if tubes["digits"] >= 6 else 0
+        for j in range(start):
+            outs[j]["value"] = 0xF
+        # positions: blank blank MM SS  (like HH MM in print_time)
+        if not flash_all:
+            outs[start + 0]["value"] = 0xF
+            outs[start + 1]["value"] = 0xF
+            if not flash_min:
+                outs[start + 2]["value"] = minutes // 10
+                outs[start + 3]["value"] = minutes % 10
+            if not flash_sec:
+                outs[start + 4]["value"] = seconds // 10
+                outs[start + 5]["value"] = seconds % 10
+        # separator: dot at location 2 and upper_dot at location 2 (if present)
+        # blank the dots while the seconds field is flashing
+        if not flash_all and not flash_sec:
             for key in ("upper_dots", "dots"):
                 dots = tubes.get(key)
                 if dots:
@@ -530,6 +592,8 @@ function_configs = {
     "function2": {"upper": print_mempool, "lower": print_blockheight},
     "function3": {"upper": print_halving_percent, "lower": print_halving_date},
     "function4": {"upper": print_time, "lower": print_current_date},
+    "timer": {"upper": print_timer if HAS_UPPER else print_blank,
+              "lower": print_blank if HAS_UPPER else print_timer},
     "sleep": {"upper": print_blank, "lower": print_blank},
 }
 
@@ -542,6 +606,7 @@ function_lookups = {
         "time": print_time,
         "date": print_current_date,
         "stock_price": print_stock_price,
+        "timer": print_timer,
         "blank": print_blank,
         "sleep": print_blank,
     },
@@ -554,14 +619,309 @@ function_lookups = {
         "time": print_time,
         "date": print_current_date,
         "stock_price": print_stock_price,
+        "timer": print_timer,
         "blank": print_blank,
         "sleep": print_blank,
     },
 }
 
 # ---------------------------------------------------------------------------
-# GPIO callbacks & switch reading
+# Rotary encoder + button (optional, via other_pins["function_rotary"])
 # ---------------------------------------------------------------------------
+# other_pins["function_rotary"] = {"a": <pin>, "b": <pin>, "button": <pin>}
+# Short press: off -> on+function1; on -> next function (1-4 wrap)
+# Long press (>=2s): off
+# Rotate: cycle volume0-3 (wrap)
+VOLUMES = ["volume0", "volume1", "volume2", "volume3"]
+FUNCTIONS = ["function1", "function2", "function3", "function4"]
+LONG_PRESS_SEC = 2.0
+
+_rotary = {
+    "a": None,
+    "b": None,
+    "button": None,
+    "press_time": None,
+    "last_volume_change": 0.0,
+    "encoder": None,
+    "btn": None,
+    "was_held": False,
+}
+
+def _cycle_volume(delta):
+    now = time.time()
+    if now - _rotary["last_volume_change"] < 0.05:
+        return
+    _rotary["last_volume_change"] = now
+    cur = state.volume
+    try:
+        idx = VOLUMES.index(cur)
+    except ValueError:
+        idx = 0
+    new = VOLUMES[(idx + delta) % len(VOLUMES)]
+    state.set_volume(new)
+    log(f"rotary volume -> {new}")
+
+def _cycle_function():
+    cur = state.function
+    if cur not in FUNCTIONS:
+        new = "function1"
+    else:
+        idx = FUNCTIONS.index(cur)
+        new = FUNCTIONS[(idx + 1) % len(FUNCTIONS)]
+    state.set_function(new)
+    log(f"rotary function -> {new}")
+
+def _rotary_cw():
+    _cycle_volume(1)
+
+def _rotary_ccw():
+    _cycle_volume(-1)
+
+def _rotary_pressed():
+    _rotary["was_held"] = False
+
+def _rotary_held():
+    _rotary["was_held"] = True
+    state.set_on(False)
+    log("long press -> off")
+
+def _rotary_released():
+    if _rotary["was_held"]:
+        return
+    if not state.is_on:
+        state.set_on(True)
+        state.set_function("function1")
+        log("short press -> on function1")
+    else:
+        _cycle_function()
+
+def setup_rotary():
+    """Wire up function_rotary encoder+button if present in other_pins."""
+    if not LIVE:
+        return
+    rot = other_pins.get("function_rotary")
+    if not rot:
+        return
+    a = rot.get("a")
+    b = rot.get("b")
+    btn = rot.get("button")
+    if a is None or b is None or btn is None:
+        log("function_rotary missing a/b/button pins")
+        return
+    _rotary["a"] = a
+    _rotary["b"] = b
+    _rotary["button"] = btn
+    enc = RotaryEncoder(a, b, max_steps=0, wrap=True, bounce_time=0.001)
+    enc.when_rotated_clockwise = _rotary_cw
+    enc.when_rotated_counter_clockwise = _rotary_ccw
+    _rotary["encoder"] = enc
+    button = Button(btn, pull_up=True, bounce_time=0.05, hold_time=LONG_PRESS_SEC)
+    button.when_pressed = _rotary_pressed
+    button.when_held = _rotary_held
+    button.when_released = _rotary_released
+    _rotary["btn"] = button
+    log("function_rotary encoder+button enabled (gpiozero)")
+
+# ---------------------------------------------------------------------------
+# Timer rotary (optional, via other_pins["timer_rotary"])
+# ---------------------------------------------------------------------------
+# other_pins["timer_rotary"] = {"a": <pin>, "b": <pin>, "button": <pin>}
+# Short press: enter timer (edit minutes) / switch to seconds / start
+# Long press (>=2s): cancel and return to function1
+# Rotate: adjust the flashing field (CW +1, after 20 CW ticks +5; CCW always -1)
+_timer = {
+    "mode": None,           # None, "edit_min", "edit_sec", "running", "flash"
+    "minutes": 0,
+    "seconds": 0,
+    "cw_ticks": 0,
+    "last_tick": 0.0,
+    "blink_on": True,
+    "last_blink": 0.0,
+    "flash_until": 0.0,
+    "press_time": None,
+    "a": None,
+    "b": None,
+    "button": None,
+    "last_enc": 0.0,
+    "last_adjust": 0.0,
+    "encoder": None,
+    "btn": None,
+    "was_held": False,
+    "buzzer_until": 0.0,
+}
+TIMER_ACCEL_TICKS = 20
+TIMER_BLINK_SEC = 0.5
+TIMER_FLASH_SEC = 3.0
+BUZZER_PULSE_SEC = 0.1
+
+def _buzzer(on):
+    """Drive other_pins['buzzer'] if present. No-op otherwise."""
+    if not LIVE:
+        return
+    pin = other_pins.get("buzzer")
+    if pin is None:
+        return
+    GPIO.output(pin, GPIO.HIGH if on else GPIO.LOW)
+
+def _buzzer_setup():
+    if not LIVE:
+        return
+    pin = other_pins.get("buzzer")
+    if pin is None:
+        return
+    GPIO.setup(pin, GPIO.OUT)
+    GPIO.output(pin, GPIO.LOW)
+
+def _timer_adjust(delta, field):
+    """Adjust minutes or seconds. delta is +1/-1 from encoder; apply accel for CW."""
+    _timer["last_adjust"] = time.time()
+    if delta > 0:
+        _timer["cw_ticks"] += 1
+        step = 5 if _timer["cw_ticks"] > TIMER_ACCEL_TICKS else 1
+    else:
+        _timer["cw_ticks"] = 0
+        step = 1
+    if field == "minutes":
+        _timer["minutes"] = max(0, min(99, _timer["minutes"] + delta * step))
+    else:
+        _timer["seconds"] = max(0, min(59, _timer["seconds"] + delta * step))
+    log(f"timer {field} -> {_timer['minutes']:02d}:{_timer['seconds']:02d}")
+
+def _timer_enter():
+    _timer["mode"] = "edit_min"
+    _timer["minutes"] = 0
+    _timer["seconds"] = 0
+    _timer["cw_ticks"] = 0
+    _timer["blink_on"] = True
+    _timer["last_blink"] = time.time()
+    if not state.is_on:
+        state.set_on(True)
+    state.set_function("timer")
+    log("timer enter (edit minutes)")
+
+def _timer_exit():
+    _timer["mode"] = None
+    _timer["cw_ticks"] = 0
+    _timer["buzzer_until"] = 0.0
+    _buzzer(False)
+    state.set_function("function1")
+    log("timer exit -> function1")
+
+def _timer_rotated(delta):
+    if _timer["mode"] not in ("edit_min", "edit_sec"):
+        return
+    field = "minutes" if _timer["mode"] == "edit_min" else "seconds"
+    _timer_adjust(delta, field)
+
+def _timer_cw():
+    _timer_rotated(1)
+
+def _timer_ccw():
+    _timer_rotated(-1)
+
+def _timer_pressed():
+    _timer["was_held"] = False
+
+def _timer_held():
+    _timer["was_held"] = True
+    _timer_exit()
+
+def _timer_released():
+    if _timer["was_held"]:
+        return
+    mode = _timer["mode"]
+    if mode is None or state.function != "timer":
+        _timer_enter()
+    elif mode == "edit_min":
+        _timer["mode"] = "edit_sec"
+        _timer["cw_ticks"] = 0
+        _timer["blink_on"] = True
+        log("timer edit seconds")
+    elif mode == "edit_sec":
+        if _timer["minutes"] == 0 and _timer["seconds"] == 0:
+            return
+        _timer["mode"] = "running"
+        _timer["last_tick"] = time.time()
+        log(f"timer start {_timer['minutes']:02d}:{_timer['seconds']:02d}")
+    elif mode in ("running", "flash"):
+        _timer_exit()
+
+def setup_timer_rotary():
+    """Wire up timer_rotary encoder+button if present in other_pins."""
+    if not LIVE:
+        return
+    rot = other_pins.get("timer_rotary")
+    if not rot:
+        return
+    a = rot.get("a")
+    b = rot.get("b")
+    btn = rot.get("button")
+    if a is None or b is None or btn is None:
+        log("timer_rotary missing a/b/button pins")
+        return
+    _timer["a"] = a
+    _timer["b"] = b
+    _timer["button"] = btn
+    enc = RotaryEncoder(a, b, max_steps=0, wrap=True, bounce_time=0.001)
+    enc.when_rotated_clockwise = _timer_cw
+    enc.when_rotated_counter_clockwise = _timer_ccw
+    _timer["encoder"] = enc
+    button = Button(btn, pull_up=True, bounce_time=0.05, hold_time=LONG_PRESS_SEC)
+    button.when_pressed = _timer_pressed
+    button.when_held = _timer_held
+    button.when_released = _timer_released
+    _timer["btn"] = button
+    log("timer_rotary encoder+button enabled (gpiozero)")
+
+def timer_tick():
+    """Advance running timer / handle end flash. Returns True if display should refresh."""
+    mode = _timer["mode"]
+    if mode is None:
+        return False
+    # if user switched away, cancel
+    if state.function != "timer":
+        _timer["mode"] = None
+        _buzzer(False)
+        return False
+    now = time.time()
+    need_refresh = False
+    # blink
+    if now - _timer["last_blink"] >= TIMER_BLINK_SEC:
+        _timer["last_blink"] = now
+        _timer["blink_on"] = not _timer["blink_on"]
+        if mode in ("edit_min", "edit_sec", "flash"):
+            need_refresh = True
+        # pulse the buzzer for 0.1s on each flash-on
+        if mode == "flash" and _timer["blink_on"]:
+            _buzzer(True)
+            _timer["buzzer_until"] = now + BUZZER_PULSE_SEC
+    # turn the buzzer off once the pulse is done
+    if _timer["buzzer_until"] and now >= _timer["buzzer_until"]:
+        _buzzer(False)
+        _timer["buzzer_until"] = 0.0
+    if mode == "running":
+        if now - _timer["last_tick"] >= 1.0:
+            _timer["last_tick"] += 1.0
+            if _timer["seconds"] > 0:
+                _timer["seconds"] -= 1
+            elif _timer["minutes"] > 0:
+                _timer["minutes"] -= 1
+                _timer["seconds"] = 59
+            if _timer["minutes"] == 0 and _timer["seconds"] == 0:
+                _timer["mode"] = "flash"
+                _timer["flash_until"] = now + TIMER_FLASH_SEC
+                _timer["blink_on"] = True
+                _timer["last_blink"] = now
+                _buzzer(True)
+                _timer["buzzer_until"] = now + BUZZER_PULSE_SEC
+                log("timer done, flashing")
+            need_refresh = True
+    elif mode == "flash":
+        if now >= _timer["flash_until"]:
+            _timer_exit()
+            need_refresh = True
+    return need_refresh
+
 def volume_callback(channel):
     log("volume_callback")
     state.volume_changed = True
@@ -592,7 +952,9 @@ callbacks = {
 }
 
 def get_initial_switch(name):
-    pinmap = pin_maps.get(name, {})
+    pinmap = pin_maps.get(name) or {}
+    if not isinstance(pinmap, dict):
+        return
     for pin, label in pinmap.items():
         if GPIO.input(pin) == 0:
             if name == "function":
@@ -608,6 +970,8 @@ def setup_pins():
     if not LIVE:
         return
     for pinmap in pin_maps.values():
+        if not pinmap:
+            continue
         for pin in pinmap:
             GPIO.setup(pin, GPIO.IN, pull_up_down=GPIO.PUD_UP)
     GPIO.setup(nixiePower_pin, GPIO.OUT)
@@ -622,10 +986,14 @@ def setup_pins():
 
     for name, pinmap in pin_maps.items():
         cb = callbacks.get(name)
-        if not cb:
+        if not cb or not pinmap:
             continue
         for pin in pinmap:
             GPIO.add_event_detect(pin, GPIO.BOTH, callback=cb, bouncetime=DEBOUNCE_TIME_MS)
+
+    setup_rotary()
+    setup_timer_rotary()
+    _buzzer_setup()
 
 # ---------------------------------------------------------------------------
 # Cathode protection (simplified & fixed)
@@ -836,7 +1204,9 @@ def refresh_all():
 # Switch polling (called from main loop when flags are set)
 # ---------------------------------------------------------------------------
 def check_new_volume():
-    pinmap = pin_maps.get("volume", {})
+    pinmap = pin_maps.get("volume") or {}
+    if not pinmap:
+        return False
     which = [p for p in pinmap if GPIO.input(p) == GPIO.LOW]
     if len(which) == 1:
         vol = pinmap[which[0]]
@@ -848,7 +1218,9 @@ def check_new_volume():
     return False
 
 def check_new_tone():
-    pinmap = pin_maps.get("tone", {})
+    pinmap = pin_maps.get("tone") or {}
+    if not pinmap:
+        return False
     which = [p for p in pinmap if GPIO.input(p) == GPIO.LOW]
     if len(which) == 1:
         tone = pinmap[which[0]]
@@ -864,7 +1236,9 @@ def check_new_function():
         # Function already updated by the button callback; just refresh the display
         refresh_all()
         return True
-    pinmap = pin_maps.get("function", {})
+    pinmap = pin_maps.get("function") or {}
+    if not pinmap:
+        return False
     which = [p for p in pinmap if GPIO.input(p) == GPIO.LOW]
     if len(which) == 1:
         fn = pinmap[which[0]]
@@ -876,7 +1250,7 @@ def check_new_function():
     return False
 
 def check_new_onoff():
-    pinmap = pin_maps.get("onoff", {})
+    pinmap = pin_maps.get("onoff") or {}
     if not pinmap:
         return False
     pin = next(iter(pinmap))
@@ -1072,22 +1446,40 @@ def main():
 
             if not state.is_on:
                 if state.onoff_changed:
-                    check_new_onoff()
+                    if pin_maps.get("onoff"):
+                        check_new_onoff()
+                    else:
+                        # rotary button already updated state
+                        refresh_all()
                     state.clear_flag("onoff_changed")
                 time.sleep(0.001)
             elif state.function_changed:
-                check_new_function()
+                if pin_maps.get("function"):
+                    check_new_function()
+                else:
+                    refresh_all()
                 state.clear_flag("function_changed")
             elif state.volume_changed:
-                check_new_volume()
+                if pin_maps.get("volume"):
+                    check_new_volume()
+                else:
+                    refresh_all()
                 state.clear_flag("volume_changed")
             elif state.tone_changed:
                 check_new_tone()
                 state.clear_flag("tone_changed")
             elif state.onoff_changed:
-                check_new_onoff()
+                if pin_maps.get("onoff"):
+                    check_new_onoff()
+                else:
+                    refresh_all()
                 state.clear_flag("onoff_changed")
             else:
+                # timer tick may need a refresh even if values haven't changed (blink)
+                if timer_tick():
+                    update_tubes(refresh=True)
+                    time.sleep(0.01)
+                    continue
                 printed = update_tubes(refresh=False)
                 if printed:
                     next_update = datetime.datetime.now() + update_interval
