@@ -770,11 +770,13 @@ _timer = {
     "btn": None,
     "was_held": False,
     "buzzer_until": 0.0,
+    "edit_started": 0.0,
 }
 TIMER_ACCEL_TICKS = 20
 TIMER_BLINK_SEC = 0.5
 TIMER_FLASH_SEC = 3.0
 BUZZER_PULSE_SEC = 0.1
+TIMER_EDIT_TIMEOUT = 180.0  # exit to function1 if left in edit mode this long
 
 def _buzzer(on):
     """Drive other_pins['buzzer'] if present. No-op otherwise."""
@@ -821,6 +823,7 @@ def _timer_enter():
     _timer["cw_ticks"] = 0
     _timer["blink_on"] = True
     _timer["last_blink"] = time.time()
+    _timer["edit_started"] = time.time()
     if not state.is_on:
         state.set_on(True)
     state.set_function("timer")
@@ -911,6 +914,11 @@ def timer_tick():
         _buzzer(False)
         return False
     now = time.time()
+    # abandon edit if left idle for too long
+    if mode in ("edit_min", "edit_sec") and now - _timer["edit_started"] >= TIMER_EDIT_TIMEOUT:
+        log("timer edit timeout -> function1")
+        _timer_exit()
+        return True
     need_refresh = False
     # blink
     if now - _timer["last_blink"] >= TIMER_BLINK_SEC:
