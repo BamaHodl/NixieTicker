@@ -1,6 +1,7 @@
 #!/bin/bash
 SHORTNAME="ticker.py"
-if  pgrep -A -f "$SHORTNAME" >/dev/null; then
+GREPNAME="python.*$SHORTNAME"
+if  pgrep -A -f "$GREPNAME" >/dev/null; then
 	echo "Already running $SHORTNAME!";
 	exit 1;
 fi
