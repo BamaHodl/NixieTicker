@@ -1072,6 +1072,13 @@ def cathode_loop(duration, used_key):
 
 def cathode_protection():
     log("cathode_protection")
+    # Skip if the timer is being set or is about to finish
+    if state.function == "timer":
+        mode = _timer["mode"]
+        remaining = _timer["minutes"] * 60 + _timer["seconds"]
+        if mode in ("edit_min", "edit_sec") or (mode == "running" and remaining < 75):
+            log(f"cathode_protection skipped (timer mode={mode}, remaining={remaining}s)")
+            return
     if state.is_on and state.function != "sleep":
         interrupted = cathode_loop(CATHODE_PROTECT_DURATION, "usedSinceProtect")
         if not interrupted:
@@ -1295,7 +1302,8 @@ def check_new_onoff():
 # ---------------------------------------------------------------------------
 def auto_on():
     log("auto_on")
-    # No onoff pin (function_rotary version): treat as always-on so sleep can wake
+    # No onoff pin (function_rotary version): always wake, even if not in sleep.
+    # With an onoff pin, only wake if the switch is on and we're in sleep.
     has_onoff = bool(pin_maps.get("onoff"))
     if DEBUG or not has_onoff or (state.is_on and state.function == "sleep"):
         if not has_onoff:
