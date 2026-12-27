@@ -384,12 +384,16 @@ def print_time(tubes, refresh=False):
     return sendbus(outs, tubes, refresh)
 
 def print_timer(tubes, refresh=False):
-    """Display the timer as MM:SS, matching print_time's non-precision0 layout."""
+    """Display the timer as MM:SS, or HH:MM:SS when minutes >= 60."""
     if not tubes or not tubes.get("configs"):
         return False
     outs = [dict(c) for c in tubes["configs"]]
-    minutes = _timer["minutes"]
+    total_min = _timer["minutes"]
     seconds = _timer["seconds"]
+    # show hours only when minutes exceed 60; blank them again below 60
+    show_hours = total_min >= 60
+    hours = total_min // 60 if show_hours else 0
+    minutes = total_min % 60 if show_hours else total_min
     mode = _timer["mode"]
     # suppress blink while the user is actively turning the encoder
     recently_rotated = (time.time() - _timer.get("last_adjust", 0)) < 1.0
@@ -405,44 +409,62 @@ def print_timer(tubes, refresh=False):
     dot_bitmap = 0
 
     if tubes.get("dots") is None and tubes["digits"] == 8:
-        # 8-digit no-dots: MM blank SS (same idea as print_time)
+        # 8-digit no-dots
         if not flash_all:
-            if not flash_min:
-                outs[0]["value"] = minutes // 10
-                outs[1]["value"] = minutes % 10
-            if not flash_sec:
-                outs[3]["value"] = seconds // 10
-                outs[4]["value"] = seconds % 10
+            if show_hours:
+                # HH blank MM blank SS
+                outs[0]["value"] = hours // 10
+                outs[1]["value"] = hours % 10
+                if not flash_min:
+                    outs[3]["value"] = minutes // 10
+                    outs[4]["value"] = minutes % 10
+                if not flash_sec:
+                    outs[6]["value"] = seconds // 10
+                    outs[7]["value"] = seconds % 10
+            else:
+                # MM blank SS
+                if not flash_min:
+                    outs[0]["value"] = minutes // 10
+                    outs[1]["value"] = minutes % 10
+                if not flash_sec:
+                    outs[3]["value"] = seconds // 10
+                    outs[4]["value"] = seconds % 10
     else:
         # Match print_time non-precision0: 6-digit group, content right-aligned
         start = tubes["digits"] - 6 if tubes["digits"] >= 6 else 0
         for j in range(start):
             outs[j]["value"] = 0xF
-        # positions: blank blank MM SS  (like HH MM in print_time)
+        # positions: HH/blank MM SS
         if not flash_all:
-            outs[start + 0]["value"] = 0xF
-            outs[start + 1]["value"] = 0xF
+            if show_hours:
+                # hours never flash
+                outs[start + 0]["value"] = hours // 10
+                outs[start + 1]["value"] = hours % 10
+            else:
+                outs[start + 0]["value"] = 0xF
+                outs[start + 1]["value"] = 0xF
             if not flash_min:
                 outs[start + 2]["value"] = minutes // 10
                 outs[start + 3]["value"] = minutes % 10
             if not flash_sec:
                 outs[start + 4]["value"] = seconds // 10
                 outs[start + 5]["value"] = seconds % 10
-        # separator: dot at location 2 and upper_dot at location 2 (if present)
-        # blank the dots while the seconds field is flashing
+        # separator dots: location 2 is between the first pair and minutes
+        # location 4 is between minutes and seconds (only when hours are shown)
         if not flash_all and not flash_sec:
             for key in ("upper_dots", "dots"):
                 dots = tubes.get(key)
                 if dots:
                     for dc in dots:
-                        if dc["location"] == 2:
+                        if dc["location"] == 2 or (show_hours and dc["location"] == 4):
                             dot_bitmap |= 1 << dc["shift"]
 
     if tubes.get("dot_index") is not None:
         outs[tubes["dot_index"]]["value"] = dot_bitmap
     if tubes.get("volume_index") is not None:
         outs[tubes["volume_index"]]["value"] = volume_bits()
-    return sendbus(outs, tubes, refresh)
+    sendbus(outs, tubes, refresh)
+    return False  # never throttle the main loop so fast rotations stay responsive
 
 # High-level display functions (called by function_configs)
 def print_upper_btc(tubes, refresh=False):
@@ -782,10 +804,15 @@ def _timer_adjust(delta, field):
         _timer["cw_ticks"] = 0
         step = 1
     if field == "minutes":
-        _timer["minutes"] = max(0, min(99, _timer["minutes"] + delta * step))
+        # allow past 99 minutes; hours are derived in print_timer when >= 60
+        _timer["minutes"] = max(0, min(99 * 60 + 59, _timer["minutes"] + delta * step))
     else:
         _timer["seconds"] = max(0, min(59, _timer["seconds"] + delta * step))
-    log(f"timer {field} -> {_timer['minutes']:02d}:{_timer['seconds']:02d}")
+    total = _timer["minutes"]
+    if total >= 60:
+        log(f"timer {field} -> {total // 60:02d}:{total % 60:02d}:{_timer['seconds']:02d}")
+    else:
+        log(f"timer {field} -> {total:02d}:{_timer['seconds']:02d}")
 
 def _timer_enter():
     _timer["mode"] = "edit_min"
@@ -1268,8 +1295,12 @@ def check_new_onoff():
 # ---------------------------------------------------------------------------
 def auto_on():
     log("auto_on")
-    if (DEBUG or state.is_on) and state.function == "sleep":
+    # No onoff pin (function_rotary version): treat as always-on so sleep can wake
+    has_onoff = bool(pin_maps.get("onoff"))
+    if (DEBUG or state.is_on or not has_onoff) and state.function == "sleep":
         state.function_changed = True
+        if not has_onoff:
+            state.set_on(True)
         if function_buttons:
             state.set_function("function1")
         output_on_pins()
