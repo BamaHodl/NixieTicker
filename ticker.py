@@ -1297,12 +1297,15 @@ def auto_on():
     log("auto_on")
     # No onoff pin (function_rotary version): treat as always-on so sleep can wake
     has_onoff = bool(pin_maps.get("onoff"))
-    if (DEBUG or state.is_on or not has_onoff) and state.function == "sleep":
-        state.function_changed = True
+    if DEBUG or not has_onoff or (state.is_on and state.function == "sleep"):
         if not has_onoff:
+            # Match function_rotary short press: turn on and select function1
             state.set_on(True)
-        if function_buttons:
             state.set_function("function1")
+        else:
+            state.function_changed = True
+            if function_buttons:
+                state.set_function("function1")
         output_on_pins()
 
 def auto_off():
